@@ -14,6 +14,12 @@ import { EndTag, EndTagProps } from "./components/EndTag";
 import { HeroTitle } from "./components/HeroTitle";
 import { ProductReveal, ProductRevealProps } from "./components/ProductReveal";
 import { CaptionOverlay, WordCaption } from "./components/CaptionOverlay";
+import {
+  TikTokReel,
+  TikTokReelProps,
+  TIKTOK_DEFAULTS,
+  tiktokDurationFrames,
+} from "./TikTokReel";
 import { CollageBurst, CollageBurstProps } from "./CollageBurst";
 import { LyricOverlay, LyricOverlayProps } from "./LyricOverlay";
 
@@ -132,9 +138,25 @@ const calculateMetadata: CalculateMetadataFunction<ExplainerProps> = async ({
   return { durationInFrames: Math.ceil((lastEnd + 1) * 30) };
 };
 
+const calculateTikTokMetadata: CalculateMetadataFunction<TikTokReelProps> = async ({
+  props,
+}) => {
+  return { durationInFrames: tiktokDurationFrames(props) };
+};
+
 export const Root: React.FC = () => {
   return (
     <>
+      <Composition
+        id="TikTokReel"
+        component={TikTokReel}
+        durationInFrames={tiktokDurationFrames(TIKTOK_DEFAULTS)}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={TIKTOK_DEFAULTS}
+        calculateMetadata={calculateTikTokMetadata}
+      />
       <Composition
         id="Explainer"
         component={Explainer}
