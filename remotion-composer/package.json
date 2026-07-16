@@ -5,6 +5,7 @@
   "scripts": {
     "start": "npx remotion studio",
     "build": "npx remotion render src/index.tsx Explainer out/video.mp4",
+    "test": "node --test test/*.test.mjs",
     "upgrade": "npx remotion upgrade"
   },
   "dependencies": {

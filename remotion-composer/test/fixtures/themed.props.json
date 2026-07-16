@@ -1,0 +1,7 @@
+{
+  "theme": { "primary": "#2155a9", "secondary": "#242325", "accent": "#aa3221" },
+  "gradeFilter": { "brightness": 1.0706, "contrast": 1.0394, "saturate": 0.8959 },
+  "titleFont": "Georgia, 'Times New Roman', serif",
+  "bodyFont": "'Courier New', monospace",
+  "shotDurations": [45, 60, 60, 60, 60]
+}

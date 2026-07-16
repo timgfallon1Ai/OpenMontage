@@ -23,9 +23,40 @@ import {
  * When absent it falls back to the original brand gradients. When `audioSrc`
  * is supplied it plays a music bed under the whole reel (gentle in/out fade).
  *
+ * BrandVideoTheme (optional, additive — see below): a sovereign-brand-models
+ * `brand_video_theme.json` can drive the reel's colours, a subtle CSS-filter
+ * grade on the footage, the typeface, and the per-shot cut lengths. Every one
+ * of these props is OPTIONAL and defaults to the exact prior behaviour: a reel
+ * rendered without them is byte-for-byte identical to before the theme props
+ * existed. This is proven by a render diff, not asserted — see the repo's
+ * test/tiktok-theme.test.mjs.
+ *
  * Props are produced by gbb-os room/marketing/sums/tiktok_video.build_render_plan
  * from an approved SUMS TikTok video draft. Nothing here posts anything.
  */
+
+/** Optional theme colours. Any field absent falls back to the flat props. */
+export interface TikTokThemeColors {
+  /** Signature brand colour — hook gradient + end card. Falls back to brandColor. */
+  primary?: string;
+  /** Structural dark base for beat backgrounds. Falls back to accentColor. */
+  secondary?: string;
+  /** Vivid pop for the beat divider bar. Falls back to the resolved brand colour. */
+  accent?: string;
+}
+
+/**
+ * A subtle CSS-filter grade applied to the FOOTAGE (never the text). Pass
+ * either explicit channels or a ready `css` string. Absent ⇒ no filter is set
+ * on the image element at all, so a photo scene renders exactly as before.
+ */
+export interface TikTokGrade {
+  brightness?: number;
+  contrast?: number;
+  saturate?: number;
+  css?: string;
+}
+
 export interface TikTokReelProps {
   hook: string;
   beats: string[];
@@ -37,6 +68,23 @@ export interface TikTokReelProps {
   backgroundImages: string[];
   /** staticFile-relative audio path (under public/) for the music bed. */
   audioSrc: string;
+
+  // --- optional BrandVideoTheme inputs (all additive, all backward-compatible) ---
+  /** Theme colours; any subset overrides brandColor/accentColor + divider. */
+  theme?: TikTokThemeColors;
+  /** CSS-filter grade for footage. Absent ⇒ footage ungraded (prior behaviour). */
+  gradeFilter?: TikTokGrade;
+  /** Typeface for hook/beat/CTA captions. Absent ⇒ the original FONT. */
+  titleFont?: string;
+  /** Typeface for the @handle. Absent ⇒ the original FONT. */
+  bodyFont?: string;
+  /**
+   * Per-shot durations in frames: [hook, ...oneBeatEach, end]. Length must be
+   * beats.length + 2 to take effect; otherwise the constants below are used.
+   * Absent ⇒ HOOK/BEAT/END constants (prior behaviour, identical duration).
+   */
+  shotDurations?: number[];
+
   // Remotion's Composition/CalculateMetadataFunction constrain props to
   // Record<string, unknown>; this index signature satisfies that.
   [key: string]: unknown;
@@ -62,22 +110,90 @@ const HOOK_FRAMES = 60; // ~2s hook
 const BEAT_FRAMES = 75; // ~2.5s per beat
 const END_FRAMES = 75; // ~2.5s CTA card
 
+/** Resolved theme — every field a concrete value, filled from props ± defaults. */
+interface ResolvedTheme {
+  brand: string;
+  secondary: string;
+  accent: string;
+  titleFont: string;
+  bodyFont: string;
+  /** CSS filter string for footage, or undefined to leave the image ungraded. */
+  filter?: string;
+  hookFrames: number;
+  beatDurations: number[];
+  endFrames: number;
+}
+
+function gradeToFilter(g?: TikTokGrade): string | undefined {
+  if (!g) return undefined;
+  if (g.css) return g.css;
+  const parts: string[] = [];
+  if (g.brightness != null) parts.push(`brightness(${g.brightness})`);
+  if (g.contrast != null) parts.push(`contrast(${g.contrast})`);
+  if (g.saturate != null) parts.push(`saturate(${g.saturate})`);
+  return parts.length ? parts.join(" ") : undefined;
+}
+
+/**
+ * Fold the optional theme props into concrete values. With no theme props this
+ * returns exactly the prior constants/colours, which is what keeps an unthemed
+ * render byte-identical.
+ */
+function resolveTheme(p: TikTokReelProps, nBeats: number): ResolvedTheme {
+  const brand = p.theme?.primary ?? p.brandColor;
+  const secondary = p.theme?.secondary ?? p.accentColor;
+  // Divider accent defaults to the brand colour — the exact value the beat
+  // divider used before this prop existed.
+  const accent = p.theme?.accent ?? brand;
+
+  const sd = p.shotDurations;
+  let hookFrames = HOOK_FRAMES;
+  let endFrames = END_FRAMES;
+  let beatDurations = new Array(nBeats).fill(BEAT_FRAMES);
+  if (sd && sd.length === nBeats + 2) {
+    hookFrames = sd[0];
+    beatDurations = sd.slice(1, 1 + nBeats);
+    endFrames = sd[sd.length - 1];
+  }
+
+  return {
+    brand,
+    secondary,
+    accent,
+    titleFont: p.titleFont ?? FONT,
+    bodyFont: p.bodyFont ?? FONT,
+    filter: gradeToFilter(p.gradeFilter),
+    hookFrames,
+    beatDurations,
+    endFrames,
+  };
+}
+
+/**
+ * Total reel length. Uses per-shot durations when a valid list is supplied,
+ * else the constants — so the default duration is unchanged.
+ */
 export function tiktokDurationFrames(props: Partial<TikTokReelProps>): number {
-  const beats = props.beats?.length ? props.beats.length : TIKTOK_DEFAULTS.beats.length;
-  return HOOK_FRAMES + beats * BEAT_FRAMES + END_FRAMES;
+  const nBeats = props.beats?.length ? props.beats.length : TIKTOK_DEFAULTS.beats.length;
+  const sd = props.shotDurations;
+  if (sd && sd.length === nBeats + 2) {
+    return sd.reduce((a, b) => a + b, 0);
+  }
+  return HOOK_FRAMES + nBeats * BEAT_FRAMES + END_FRAMES;
 }
 
 /**
  * A real photo behind a scene: a slow Ken-Burns zoom/drift over the clip's
  * own duration plus a dark scrim so white captions stay readable. `tint`
  * biases the scrim toward the scene's palette so photo scenes still read as
- * on-brand rather than generic.
+ * on-brand rather than generic. `filter` optionally grades the footage.
  */
-const PhotoBackdrop: React.FC<{ src: string; durationInFrames: number; tint?: string }> = ({
-  src,
-  durationInFrames,
-  tint = "rgba(0,0,0,0.0)",
-}) => {
+const PhotoBackdrop: React.FC<{
+  src: string;
+  durationInFrames: number;
+  tint?: string;
+  filter?: string;
+}> = ({ src, durationInFrames, tint = "rgba(0,0,0,0.0)", filter }) => {
   const frame = useCurrentFrame();
   const scale = interpolate(frame, [0, durationInFrames], [1.08, 1.18], {
     extrapolateRight: "clamp",
@@ -85,17 +201,18 @@ const PhotoBackdrop: React.FC<{ src: string; durationInFrames: number; tint?: st
   const drift = interpolate(frame, [0, durationInFrames], [-16, 16], {
     extrapolateRight: "clamp",
   });
+  // Build the image style so `filter` is present ONLY when a grade is supplied;
+  // an ungraded scene has no filter key and renders exactly as it always did.
+  const imgStyle: React.CSSProperties = {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    transform: `scale(${scale}) translateY(${drift}px)`,
+  };
+  if (filter) imgStyle.filter = filter;
   return (
     <AbsoluteFill>
-      <Img
-        src={staticFile(src)}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          transform: `scale(${scale}) translateY(${drift}px)`,
-        }}
-      />
+      <Img src={staticFile(src)} style={imgStyle} />
       {/* legibility scrim: darker top & bottom, plus a subtle brand tint */}
       <AbsoluteFill
         style={{
@@ -106,14 +223,15 @@ const PhotoBackdrop: React.FC<{ src: string; durationInFrames: number; tint?: st
   );
 };
 
-const Caption: React.FC<{ text: string; size: number; color?: string }> = ({
+const Caption: React.FC<{ text: string; size: number; color?: string; font?: string }> = ({
   text,
   size,
   color = "#FFFFFF",
+  font = FONT,
 }) => (
   <div
     style={{
-      fontFamily: FONT,
+      fontFamily: font,
       fontWeight: 800,
       fontSize: size,
       lineHeight: 1.12,
@@ -128,11 +246,14 @@ const Caption: React.FC<{ text: string; size: number; color?: string }> = ({
   </div>
 );
 
-const HookScene: React.FC<{ hook: string; brandColor: string; photo?: string }> = ({
-  hook,
-  brandColor,
-  photo,
-}) => {
+const HookScene: React.FC<{
+  hook: string;
+  brandColor: string;
+  photo?: string;
+  durationInFrames: number;
+  font: string;
+  filter?: string;
+}> = ({ hook, brandColor, photo, durationInFrames, font, filter }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pop = spring({ frame, fps, config: { damping: 13, stiffness: 160 } });
@@ -146,10 +267,15 @@ const HookScene: React.FC<{ hook: string; brandColor: string; photo?: string }> 
       }}
     >
       {photo && (
-        <PhotoBackdrop src={photo} durationInFrames={HOOK_FRAMES} tint={`${brandColor}22`} />
+        <PhotoBackdrop
+          src={photo}
+          durationInFrames={durationInFrames}
+          tint={`${brandColor}22`}
+          filter={filter}
+        />
       )}
       <div style={{ transform: `scale(${scale})`, opacity: pop }}>
-        <Caption text={hook} size={92} />
+        <Caption text={hook} size={92} font={font} />
       </div>
     </AbsoluteFill>
   );
@@ -161,7 +287,10 @@ const BeatScene: React.FC<{
   brandColor: string;
   accentColor: string;
   photo?: string;
-}> = ({ text, index, brandColor, accentColor, photo }) => {
+  durationInFrames: number;
+  font: string;
+  filter?: string;
+}> = ({ text, index, brandColor, accentColor, photo, durationInFrames, font, filter }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const rise = spring({ frame, fps, config: { damping: 18, stiffness: 120 } });
@@ -177,7 +306,9 @@ const BeatScene: React.FC<{
         alignItems: "center",
       }}
     >
-      {photo && <PhotoBackdrop src={photo} durationInFrames={BEAT_FRAMES} />}
+      {photo && (
+        <PhotoBackdrop src={photo} durationInFrames={durationInFrames} filter={filter} />
+      )}
       <div
         style={{
           position: "absolute",
@@ -189,18 +320,22 @@ const BeatScene: React.FC<{
         }}
       />
       <div style={{ transform: `translateY(${y}px)`, opacity: rise }}>
-        <Caption text={text} size={72} />
+        <Caption text={text} size={72} font={font} />
       </div>
     </AbsoluteFill>
   );
 };
 
-const EndCard: React.FC<{ caption: string; handle: string; brandColor: string; photo?: string }> = ({
-  caption,
-  handle,
-  brandColor,
-  photo,
-}) => {
+const EndCard: React.FC<{
+  caption: string;
+  handle: string;
+  brandColor: string;
+  photo?: string;
+  durationInFrames: number;
+  titleFont: string;
+  bodyFont: string;
+  filter?: string;
+}> = ({ caption, handle, brandColor, photo, durationInFrames, titleFont, bodyFont, filter }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pop = spring({ frame, fps, config: { damping: 14, stiffness: 150 } });
@@ -215,14 +350,19 @@ const EndCard: React.FC<{ caption: string; handle: string; brandColor: string; p
       }}
     >
       {photo && (
-        <PhotoBackdrop src={photo} durationInFrames={END_FRAMES} tint={`${brandColor}44`} />
+        <PhotoBackdrop
+          src={photo}
+          durationInFrames={durationInFrames}
+          tint={`${brandColor}44`}
+          filter={filter}
+        />
       )}
       <div style={{ opacity: pop, transform: `scale(${interpolate(pop, [0, 1], [0.85, 1])})` }}>
-        <Caption text={caption} size={80} />
+        <Caption text={caption} size={80} font={titleFont} />
       </div>
       <div
         style={{
-          fontFamily: FONT,
+          fontFamily: bodyFont,
           fontWeight: 700,
           fontSize: 46,
           color: "#FFFFFF",
@@ -239,6 +379,7 @@ const EndCard: React.FC<{ caption: string; handle: string; brandColor: string; p
 export const TikTokReel: React.FC<TikTokReelProps> = (props) => {
   const p = { ...TIKTOK_DEFAULTS, ...props };
   const beats = p.beats.length ? p.beats : TIKTOK_DEFAULTS.beats;
+  const t = resolveTheme(p, beats.length);
   const imgs = p.backgroundImages ?? [];
   // Rotate the photo pool across scenes so no clip repeats back-to-back.
   const photoAt = (i: number): string | undefined =>
@@ -249,29 +390,49 @@ export const TikTokReel: React.FC<TikTokReelProps> = (props) => {
   return (
     <AbsoluteFill style={{ backgroundColor: "#000000" }}>
       {p.audioSrc ? <Audio src={staticFile(p.audioSrc)} volume={0.55} /> : null}
-      <Sequence from={cursor} durationInFrames={HOOK_FRAMES}>
-        <HookScene hook={p.hook} brandColor={p.brandColor} photo={hookPhoto} />
+      <Sequence from={cursor} durationInFrames={t.hookFrames}>
+        <HookScene
+          hook={p.hook}
+          brandColor={t.brand}
+          photo={hookPhoto}
+          durationInFrames={t.hookFrames}
+          font={t.titleFont}
+          filter={t.filter}
+        />
       </Sequence>
       {(() => {
-        cursor += HOOK_FRAMES;
+        cursor += t.hookFrames;
         return beats.map((text, i) => {
+          const dur = t.beatDurations[i];
           const seq = (
-            <Sequence key={i} from={cursor} durationInFrames={BEAT_FRAMES}>
+            <Sequence key={i} from={cursor} durationInFrames={dur}>
               <BeatScene
                 text={text}
                 index={i}
-                brandColor={p.brandColor}
-                accentColor={p.accentColor}
+                brandColor={t.accent}
+                accentColor={t.secondary}
                 photo={photoAt(i + 1)}
+                durationInFrames={dur}
+                font={t.titleFont}
+                filter={t.filter}
               />
             </Sequence>
           );
-          cursor += BEAT_FRAMES;
+          cursor += dur;
           return seq;
         });
       })()}
-      <Sequence from={cursor} durationInFrames={END_FRAMES}>
-        <EndCard caption={p.caption} handle={p.handle} brandColor={p.brandColor} photo={endPhoto} />
+      <Sequence from={cursor} durationInFrames={t.endFrames}>
+        <EndCard
+          caption={p.caption}
+          handle={p.handle}
+          brandColor={t.brand}
+          photo={endPhoto}
+          durationInFrames={t.endFrames}
+          titleFont={t.titleFont}
+          bodyFont={t.bodyFont}
+          filter={t.filter}
+        />
       </Sequence>
     </AbsoluteFill>
   );
