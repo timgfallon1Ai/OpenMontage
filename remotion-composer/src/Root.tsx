@@ -14,8 +14,17 @@ import { EndTag, EndTagProps } from "./components/EndTag";
 import { HeroTitle } from "./components/HeroTitle";
 import { ProductReveal, ProductRevealProps } from "./components/ProductReveal";
 import { CaptionOverlay, WordCaption } from "./components/CaptionOverlay";
+import {
+  TikTokReel,
+  TikTokReelProps,
+  TIKTOK_DEFAULTS,
+  tiktokDurationFrames,
+} from "./TikTokReel";
 import { CollageBurst, CollageBurstProps } from "./CollageBurst";
 import { LyricOverlay, LyricOverlayProps } from "./LyricOverlay";
+import { GBBReel, GBB_REEL_DEFAULTS, gbbReelDurationFrames } from "./GBBReel";
+import { GBBStory, GBB_STORY_DEFAULTS, gbbStoryDurationFrames } from "./GBBStory";
+import { GBBPlanProps } from "./gbb/brand";
 
 // ---------------------------------------------------------------------------
 // Theme System — prevents every video from looking like dark fintech
@@ -132,9 +141,60 @@ const calculateMetadata: CalculateMetadataFunction<ExplainerProps> = async ({
   return { durationInFrames: Math.ceil((lastEnd + 1) * 30) };
 };
 
+const calculateTikTokMetadata: CalculateMetadataFunction<TikTokReelProps> = async ({
+  props,
+}) => {
+  return { durationInFrames: tiktokDurationFrames(props) };
+};
+
+// GBB reel/story: every timing comes off the plan, so metadata is just the
+// sum of the scene durations. See src/gbb/brand.ts for why no brand value is
+// declared in this repo.
+const calculateGBBReelMetadata: CalculateMetadataFunction<GBBPlanProps> = async ({
+  props,
+}) => {
+  return { durationInFrames: gbbReelDurationFrames(props) };
+};
+
+const calculateGBBStoryMetadata: CalculateMetadataFunction<GBBPlanProps> = async ({
+  props,
+}) => {
+  return { durationInFrames: gbbStoryDurationFrames(props) };
+};
+
 export const Root: React.FC = () => {
   return (
     <>
+      <Composition
+        id="GBBReel"
+        component={GBBReel}
+        durationInFrames={gbbReelDurationFrames(GBB_REEL_DEFAULTS)}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={GBB_REEL_DEFAULTS}
+        calculateMetadata={calculateGBBReelMetadata}
+      />
+      <Composition
+        id="GBBStory"
+        component={GBBStory}
+        durationInFrames={gbbStoryDurationFrames(GBB_STORY_DEFAULTS)}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={GBB_STORY_DEFAULTS}
+        calculateMetadata={calculateGBBStoryMetadata}
+      />
+      <Composition
+        id="TikTokReel"
+        component={TikTokReel}
+        durationInFrames={tiktokDurationFrames(TIKTOK_DEFAULTS)}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={TIKTOK_DEFAULTS}
+        calculateMetadata={calculateTikTokMetadata}
+      />
       <Composition
         id="Explainer"
         component={Explainer}
